@@ -3,7 +3,9 @@
 
 module github.com/nutanix-cloud-native/copy-file-to-pod
 
-go 1.26.11
+go 1.26.0
+
+toolchain go1.26.11
 
 require (
 	k8s.io/apimachinery v0.36.2
