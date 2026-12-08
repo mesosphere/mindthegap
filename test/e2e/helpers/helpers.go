@@ -6,6 +6,7 @@
 package helpers
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -13,6 +14,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
+	"log"
 	"math/big"
 	"net"
 	"os"
@@ -22,8 +24,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 	"github.com/onsi/ginkgo/v2"
@@ -36,6 +42,7 @@ import (
 	"github.com/mesosphere/dkp-cli-runtime/core/output"
 
 	createbundle "github.com/mesosphere/mindthegap/cmd/mindthegap/create/bundle"
+	"github.com/mesosphere/mindthegap/docker/registry"
 	"github.com/mesosphere/mindthegap/helm"
 )
 
@@ -319,8 +326,10 @@ func ValidatePlatformDigestsInIndex(
 
 	manifest, err := idx.IndexManifest()
 	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred())
+	gomega.ExpectWithOffset(1, platformDigests).NotTo(gomega.BeEmpty())
 
 	for p, digest := range platformDigests {
+		gomega.ExpectWithOffset(1, digest).NotTo(gomega.BeEmpty())
 		gomega.ExpectWithOffset(1, manifest.Manifests).To(
 			gomega.ContainElement(
 				gstruct.MatchFields(
@@ -336,4 +345,84 @@ func ValidatePlatformDigestsInIndex(
 			),
 		)
 	}
+}
+
+func StartLocalRegistry(t ginkgo.GinkgoTInterface) string {
+	t.Helper()
+
+	reg, err := registry.NewRegistry(registry.Config{
+		Storage: registry.FilesystemStorage(t.TempDir()),
+	})
+	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred())
+
+	done := make(chan struct{})
+	go func() {
+		defer ginkgo.GinkgoRecover()
+
+		gomega.Expect(
+			reg.ListenAndServe(
+				funcr.New(func(prefix, args string) {
+					log.Println(prefix, args)
+				}, funcr.Options{}),
+			),
+		).To(gomega.Succeed())
+
+		close(done)
+	}()
+
+	ginkgo.DeferCleanup(func() {
+		gomega.Expect(reg.Shutdown(context.Background())).To(gomega.Succeed())
+		gomega.Eventually(done).Should(gomega.BeClosed())
+	})
+
+	host, portStr, err := net.SplitHostPort(reg.Address())
+	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred())
+	port, err := strconv.Atoi(portStr)
+	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred())
+	WaitForTCPPort(t, host, port)
+
+	return reg.Address()
+}
+
+func SeedMultiArchImage(
+	t ginkgo.GinkgoTInterface,
+	registryAddr, repo, tag string,
+	platforms []*v1.Platform,
+) map[*v1.Platform]string {
+	t.Helper()
+
+	var idx v1.ImageIndex = empty.Index
+	digests := make(map[*v1.Platform]string, len(platforms))
+
+	for _, p := range platforms {
+		img, err := random.Image(64, 1)
+		gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred())
+
+		cfg, err := img.ConfigFile()
+		gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred())
+		cfg.OS = p.OS
+		cfg.Architecture = p.Architecture
+		cfg.Variant = p.Variant
+		img, err = mutate.ConfigFile(img, cfg)
+		gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred())
+
+		d, err := img.Digest()
+		gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred())
+		digests[p] = d.String()
+
+		platformCopy := *p
+		idx = mutate.AppendManifests(idx, mutate.IndexAddendum{
+			Add:        img,
+			Descriptor: v1.Descriptor{Platform: &platformCopy},
+		})
+	}
+
+	ref, err := name.ParseReference(
+		fmt.Sprintf("%s/%s:%s", registryAddr, repo, tag),
+		name.StrictValidation,
+	)
+	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred())
+	gomega.ExpectWithOffset(1, remote.WriteIndex(ref, idx)).To(gomega.Succeed())
+
+	return digests
 }
