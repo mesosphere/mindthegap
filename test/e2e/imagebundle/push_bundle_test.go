@@ -34,6 +34,7 @@ import (
 	"github.com/mesosphere/mindthegap/archive"
 	createbundle "github.com/mesosphere/mindthegap/cmd/mindthegap/create/bundle"
 	pushbundle "github.com/mesosphere/mindthegap/cmd/mindthegap/push/bundle"
+	mtgconfig "github.com/mesosphere/mindthegap/config"
 	"github.com/mesosphere/mindthegap/docker/registry"
 	"github.com/mesosphere/mindthegap/images/httputils"
 	"github.com/mesosphere/mindthegap/test/e2e/helpers"
@@ -332,49 +333,46 @@ var _ = Describe("Push Bundle", func() {
 
 		Context("Success for all-platforms", func() {
 			var (
-				registryAddress string
-				registryPort    int
+				registryAddress             string
+				registryPort                int
+				seededImagesFile            string
+				busyboxAllPlatformsManifest map[*v1.Platform]string
 			)
 
-			busyboxAllPlatformsManifest := map[*v1.Platform]string{
-				{
-					OS:           "linux",
-					Architecture: "amd64",
-				}: "sha256:5624bb6777cf469b1fb50ae3f981b15d2715ee2fffaf20b9998cfb7843726835",
-				{
-					OS:           "linux",
-					Architecture: "arm",
-					Variant:      "v6",
-				}: "sha256:6d857b42a8c6cec7daeb9ec3e3232960a79e424a1f9f919eb09886f731415d37",
-				{
-					OS:           "linux",
-					Architecture: "arm",
-					Variant:      "v7",
-				}: "sha256:bd41364930cafe9c41596f0c7a56a6fe83b9361a13f87dd0499823d3e692ba96",
-				{
-					OS:           "linux",
-					Architecture: "arm64",
-					Variant:      "v8",
-				}: "sha256:a4b7bbbb14a7e50bec3f6cbc4e2560c9b6792a7ae7062637bdfc25793817d4ff",
-				{
-					OS:           "linux",
-					Architecture: "386",
-				}: "sha256:96d5bbd15d53304c7659eb1f0522c467f08fcd648551ce9fbde15f41308ecc96",
-				{
-					OS:           "linux",
-					Architecture: "ppc64le",
-				}: "sha256:07f230022f7fc1d6b7583a1abe3d3512ffb2f41e305b822ca10205142bbc34cf",
-				{
-					OS:           "linux",
-					Architecture: "riscv64",
-				}: "sha256:34dfc79d7515300b43db467c127e0e043404b53b4a61dbddecf4defb17381825",
-				{
-					OS:           "linux",
-					Architecture: "s390x",
-				}: "sha256:cbb485a710ed0922a26a08f803f18e9bcfa7f6258bede58558a2f92cd6bf5437",
+			allPlatforms := []*v1.Platform{
+				{OS: "linux", Architecture: "amd64"},
+				{OS: "linux", Architecture: "arm", Variant: "v6"},
+				{OS: "linux", Architecture: "arm", Variant: "v7"},
+				{OS: "linux", Architecture: "arm64", Variant: "v8"},
+				{OS: "linux", Architecture: "386"},
+				{OS: "linux", Architecture: "ppc64le"},
+				{OS: "linux", Architecture: "riscv64"},
+				{OS: "linux", Architecture: "s390x"},
 			}
 
 			BeforeEach(func() {
+				srcRegistry := helpers.StartLocalRegistry(GinkgoT())
+				busyboxAllPlatformsManifest = helpers.SeedMultiArchImage(
+					GinkgoT(),
+					srcRegistry,
+					"library/busybox",
+					"1.37.0-musl",
+					allPlatforms,
+				)
+				seededImagesFile = filepath.Join(tmpDir, "images-busybox.yaml")
+				Expect(
+					mtgconfig.WriteSanitizedImagesConfigs(
+						seededImagesFile,
+						mtgconfig.ImagesConfig{
+							srcRegistry: {
+								Images: map[string][]string{
+									"library/busybox": {"1.37.0-musl"},
+								},
+							},
+						},
+					),
+				).To(Succeed())
+
 				port, err := freeport.GetFreePort()
 				Expect(err).NotTo(HaveOccurred())
 				registryPort = port
@@ -415,7 +413,7 @@ var _ = Describe("Push Bundle", func() {
 				helpers.CreateBundleImages(
 					GinkgoT(),
 					allPlatformsBundleFile,
-					filepath.Join("testdata", "create-success-busybox.yaml"),
+					seededImagesFile,
 					"*/*",
 				)
 				args := []string{
@@ -443,7 +441,7 @@ var _ = Describe("Push Bundle", func() {
 				createBundleCmd := helpers.NewCommand(GinkgoT(), createbundle.NewCommand)
 				createBundleCmd.SetArgs([]string{
 					"--output-file", allPlatformsBundleFile,
-					"--images-file", filepath.Join("testdata", "create-success-busybox.yaml"),
+					"--images-file", seededImagesFile,
 					"--all-platforms",
 				})
 				Expect(createBundleCmd.Execute()).To(Succeed())
@@ -512,6 +510,31 @@ var _ = Describe("Push Bundle", func() {
 			})
 
 			It("Successful push", func() {
+				amd64Platform := &v1.Platform{OS: "linux", Architecture: "amd64"}
+				arm64Platform := &v1.Platform{OS: "linux", Architecture: "arm64", Variant: "v8"}
+
+				srcRegistry := helpers.StartLocalRegistry(GinkgoT())
+				seededDigests := helpers.SeedMultiArchImage(
+					GinkgoT(),
+					srcRegistry,
+					"library/busybox",
+					"1.37.0-musl",
+					[]*v1.Platform{amd64Platform, arm64Platform},
+				)
+				seededImagesFile := filepath.Join(tmpDir, "images-busybox.yaml")
+				Expect(
+					mtgconfig.WriteSanitizedImagesConfigs(
+						seededImagesFile,
+						mtgconfig.ImagesConfig{
+							srcRegistry: {
+								Images: map[string][]string{
+									"library/busybox": {"1.37.0-musl"},
+								},
+							},
+						},
+					),
+				).To(Succeed())
+
 				mergedBundleFile := filepath.Join(tmpDir, "merged-bundle.tar")
 
 				helpers.CreateBundleImages(
@@ -524,7 +547,7 @@ var _ = Describe("Push Bundle", func() {
 				createMergedBundleCmd := helpers.NewCommand(GinkgoT(), createbundle.NewCommand)
 				createMergedBundleCmd.SetArgs([]string{
 					"--output-file", mergedBundleFile,
-					"--images-file", filepath.Join("testdata", "create-success-busybox.yaml"),
+					"--images-file", seededImagesFile,
 					"--platform", "linux/amd64",
 					"--merge",
 				})
@@ -547,6 +570,17 @@ var _ = Describe("Push Bundle", func() {
 				cmd.SetArgs(args)
 				Expect(cmd.Execute()).To(Succeed())
 
+				helpers.ValidateImageIsAvailable(
+					GinkgoT(),
+					"127.0.0.1",
+					registryPort,
+					"",
+					"library/busybox",
+					"1.37.0-musl",
+					[]*v1.Platform{amd64Platform},
+					false,
+				)
+
 				helpers.ValidatePlatformDigestsInIndex(
 					GinkgoT(),
 					"127.0.0.1",
@@ -555,10 +589,7 @@ var _ = Describe("Push Bundle", func() {
 					"library/busybox",
 					"1.37.0-musl",
 					map[*v1.Platform]string{
-						{
-							OS:           "linux",
-							Architecture: "amd64",
-						}: "sha256:5624bb6777cf469b1fb50ae3f981b15d2715ee2fffaf20b9998cfb7843726835",
+						amd64Platform: seededDigests[amd64Platform],
 					},
 				)
 
