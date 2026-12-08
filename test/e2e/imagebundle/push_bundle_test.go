@@ -340,38 +340,38 @@ var _ = Describe("Push Bundle", func() {
 				{
 					OS:           "linux",
 					Architecture: "amd64",
-				}: "sha256:29989570aeecad61a019f684218ea74d4b8c1c74f9e0abeb34ca926b81174ee1",
+				}: "sha256:5624bb6777cf469b1fb50ae3f981b15d2715ee2fffaf20b9998cfb7843726835",
 				{
 					OS:           "linux",
 					Architecture: "arm",
 					Variant:      "v6",
-				}: "sha256:29492ed9f30d27b25a7359f6169dbca442558e6867307545f8fbdd3327b0c8f4",
+				}: "sha256:6d857b42a8c6cec7daeb9ec3e3232960a79e424a1f9f919eb09886f731415d37",
 				{
 					OS:           "linux",
 					Architecture: "arm",
 					Variant:      "v7",
-				}: "sha256:5f97288245cfd8ddb6aa371da03a59b082f6dbce2db1baf42c15f70f5dd14d49",
+				}: "sha256:bd41364930cafe9c41596f0c7a56a6fe83b9361a13f87dd0499823d3e692ba96",
 				{
 					OS:           "linux",
 					Architecture: "arm64",
 					Variant:      "v8",
-				}: "sha256:97d3fa0415c6749d4b27849c2bf251ac11fe2ec7d3178a2dae4bbf3bd30056fc",
+				}: "sha256:a4b7bbbb14a7e50bec3f6cbc4e2560c9b6792a7ae7062637bdfc25793817d4ff",
 				{
 					OS:           "linux",
 					Architecture: "386",
-				}: "sha256:63240770289f753afbae4eafe59a6348dfd4fc93df839bd4f25a4edc86e743d6",
+				}: "sha256:96d5bbd15d53304c7659eb1f0522c467f08fcd648551ce9fbde15f41308ecc96",
 				{
 					OS:           "linux",
 					Architecture: "ppc64le",
-				}: "sha256:62b9c9937943f920b1bb087e82713168130b531e1ec7a4d4e3393f8bad6743a7",
+				}: "sha256:07f230022f7fc1d6b7583a1abe3d3512ffb2f41e305b822ca10205142bbc34cf",
 				{
 					OS:           "linux",
 					Architecture: "riscv64",
-				}: "sha256:aebea4f4274f73b21e22593f065ce69a4bd9e5d81254174f7f20db46ece4f6c2",
+				}: "sha256:34dfc79d7515300b43db467c127e0e043404b53b4a61dbddecf4defb17381825",
 				{
 					OS:           "linux",
 					Architecture: "s390x",
-				}: "sha256:85a7ba9a28fd7689c6492963b53c95037a7acfffe3597180ca078f051f9fad50",
+				}: "sha256:cbb485a710ed0922a26a08f803f18e9bcfa7f6258bede58558a2f92cd6bf5437",
 			}
 
 			BeforeEach(func() {
@@ -558,7 +558,7 @@ var _ = Describe("Push Bundle", func() {
 						{
 							OS:           "linux",
 							Architecture: "amd64",
-						}: "sha256:29989570aeecad61a019f684218ea74d4b8c1c74f9e0abeb34ca926b81174ee1",
+						}: "sha256:5624bb6777cf469b1fb50ae3f981b15d2715ee2fffaf20b9998cfb7843726835",
 					},
 				)
 
