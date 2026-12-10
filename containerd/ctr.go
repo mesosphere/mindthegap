@@ -11,26 +11,23 @@ import (
 
 type CtrOption func() string
 
+// ImportImageArchive imports an image archive into containerd with ctr.
+// An empty unpackPlatform imports without unpacking (today's behavior), and a
+// non-empty one unpacks for that platform.
 func ImportImageArchive(
 	ctx context.Context,
-	archivePath, containerdNamespace string,
+	archivePath, containerdNamespace, unpackPlatform string,
 ) ([]byte, error) {
-	baseArgs := make([]string, 0, 8)
-	baseArgs = append(baseArgs, "-n", containerdNamespace)
+	args := []string{"-n", containerdNamespace, "images", "import"}
+	if unpackPlatform == "" {
+		args = append(args, "--no-unpack", "--all-platforms")
+	} else {
+		args = append(args, "--platform="+unpackPlatform)
+	}
+	args = append(args, "--digests", archivePath)
+
 	//nolint:gosec // Args are fine.
-	cmd := exec.CommandContext(
-		ctx,
-		"ctr",
-		append(
-			baseArgs,
-			[]string{
-				"images",
-				"import",
-				"--no-unpack",
-				"--all-platforms",
-				"--digests",
-				archivePath,
-			}...)...)
+	cmd := exec.CommandContext(ctx, "ctr", args...)
 	cmdOutput, err := cmd.CombinedOutput()
 	if err != nil {
 		return cmdOutput, fmt.Errorf("failed to import image(s) from image archive: %w", err)

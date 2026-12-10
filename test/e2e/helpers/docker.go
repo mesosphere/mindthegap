@@ -64,12 +64,13 @@ func (d *Docker) PullImageWithPlatform(
 }
 
 func (d *Docker) StartContainer(ctx context.Context, cfg container.Config) (*Container, error) {
-	return d.StartContainerWithPlatform(ctx, cfg, &specs.Platform{})
+	return d.StartContainerWithPlatform(ctx, cfg, container.HostConfig{}, &specs.Platform{})
 }
 
 func (d *Docker) StartContainerWithPlatform(
 	ctx context.Context,
 	cfg container.Config,
+	hostCfg container.HostConfig,
 	platform *specs.Platform,
 ) (*Container, error) {
 	if err := d.PullImageWithPlatform(ctx, cfg.Image, platform); err != nil {
@@ -78,7 +79,7 @@ func (d *Docker) StartContainerWithPlatform(
 
 	ctr, err := d.cl.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Config:           &cfg,
-		HostConfig:       &container.HostConfig{},
+		HostConfig:       &hostCfg,
 		NetworkingConfig: &network.NetworkingConfig{},
 		Platform:         platform,
 	})
