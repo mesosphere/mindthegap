@@ -64,12 +64,13 @@ func (d *Docker) PullImageWithPlatform(
 }
 
 func (d *Docker) StartContainer(ctx context.Context, cfg container.Config) (*Container, error) {
-	return d.StartContainerWithPlatform(ctx, cfg, &specs.Platform{})
+	return d.StartContainerWithPlatform(ctx, cfg, container.HostConfig{}, &specs.Platform{})
 }
 
 func (d *Docker) StartContainerWithPlatform(
 	ctx context.Context,
 	cfg container.Config,
+	hostCfg container.HostConfig,
 	platform *specs.Platform,
 ) (*Container, error) {
 	if err := d.PullImageWithPlatform(ctx, cfg.Image, platform); err != nil {
@@ -78,7 +79,7 @@ func (d *Docker) StartContainerWithPlatform(
 
 	ctr, err := d.cl.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Config:           &cfg,
-		HostConfig:       &container.HostConfig{},
+		HostConfig:       &hostCfg,
 		NetworkingConfig: &network.NetworkingConfig{},
 		Platform:         platform,
 	})
@@ -145,24 +146,29 @@ func (c *Container) Exec(
 	if err != nil {
 		return -1, fmt.Errorf("failed to create exec in container: %w", err)
 	}
+	// ExecAttach posts to /exec/{id}/start and returns the multiplexed stream.
+	// A second ExecStart on the same ID is rejected by the daemon.
 	resp, err := c.d.cl.ExecAttach(ctx, exec.ID, client.ExecAttachOptions{})
 	if err != nil {
 		return -1, fmt.Errorf("failed to attach exec in container: %w", err)
 	}
 	defer resp.Close()
-	errCh := make(chan error)
+
+	copied := make(chan error, 1)
 	go func() {
-		_, err := stdcopy.StdCopy(stdout, stderr, resp.Reader)
-		if err != nil {
-			errCh <- fmt.Errorf("failed to copy exec streams: %w", err)
-		}
-		close(errCh)
+		_, copyErr := stdcopy.StdCopy(stdout, stderr, resp.Reader)
+		copied <- copyErr
 	}()
-	if _, err := c.d.cl.ExecStart(ctx, exec.ID, client.ExecStartOptions{}); err != nil {
-		return -1, fmt.Errorf("failed to start exec in container: %w", err)
-	}
-	if err := <-errCh; err != nil {
-		return -1, fmt.Errorf("failed to read exec streams: %w", err)
+	select {
+	case err := <-copied:
+		if err != nil {
+			return -1, fmt.Errorf("failed to read exec streams: %w", err)
+		}
+	case <-ctx.Done():
+		// Closing the hijacked connection unblocks StdCopy.
+		resp.Close()
+		<-copied
+		return -1, ctx.Err()
 	}
 	execInspect, err := c.d.cl.ExecInspect(ctx, exec.ID, client.ExecInspectOptions{})
 	if err != nil {

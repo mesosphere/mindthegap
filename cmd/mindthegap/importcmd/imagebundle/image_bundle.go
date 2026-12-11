@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strings"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -27,10 +29,16 @@ import (
 	"github.com/mesosphere/mindthegap/images/httputils"
 )
 
+// platformComponentPattern is the set of characters allowed in one ctr
+// --platform component. Bundle content is untrusted, and the value is passed
+// as a single argument.
+var platformComponentPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
 func NewCommand(out output.Output) *cobra.Command {
 	var (
 		imageBundleFiles    []string
 		containerdNamespace string
+		unpack              bool
 	)
 
 	cmd := &cobra.Command{
@@ -88,8 +96,13 @@ func NewCommand(out output.Output) *cobra.Command {
 				out.EndOperationWithStatus(output.Failure())
 				return fmt.Errorf("failed to create local Docker registry: %w", err)
 			}
+			ln, err := reg.Listen()
+			if err != nil {
+				out.EndOperationWithStatus(output.Failure())
+				return fmt.Errorf("failed to start local Docker registry: %w", err)
+			}
 			go func() {
-				if err := reg.ListenAndServe(output.NewOutputLogr(out)); err != nil {
+				if err := reg.Serve(ln); err != nil {
 					out.Error(err, "error serving Docker registry")
 					os.Exit(2)
 				}
@@ -135,6 +148,19 @@ func NewCommand(out output.Output) *cobra.Command {
 							return err
 						}
 
+						var unpackPlatform string
+						if unpack {
+							unpackPlatform, err = unpackPlatformFromImage(v1Image)
+						}
+						if err != nil {
+							out.EndOperationWithStatus(output.Failure())
+							return fmt.Errorf(
+								"failed to determine platform of image %s: %w",
+								destImageName,
+								err,
+							)
+						}
+
 						tag, err := name.NewTag(destImageName, name.StrictValidation)
 						if err != nil {
 							out.EndOperationWithStatus(output.Failure())
@@ -152,7 +178,7 @@ func NewCommand(out output.Output) *cobra.Command {
 						}
 
 						ctrOutput, err := containerd.ImportImageArchive(
-							context.TODO(), exportTarball, containerdNamespace,
+							context.TODO(), exportTarball, containerdNamespace, unpackPlatform,
 						)
 						if err != nil {
 							out.Warn(string(ctrOutput))
@@ -178,6 +204,33 @@ func NewCommand(out output.Output) *cobra.Command {
 	_ = cmd.MarkFlagRequired("image-bundle")
 	cmd.Flags().StringVar(&containerdNamespace, "containerd-namespace", "k8s.io",
 		"Containerd namespace to import images into")
+	cmd.Flags().BoolVar(&unpack, "unpack", false,
+		"Unpack images into containerd's default snapshotter after import (default: ctr's --no-unpack)")
 
 	return cmd
+}
+
+// unpackPlatformFromImage reads the selected image's config platform.
+// An empty OS or architecture is an error: mindthegap does not fill either in,
+// because containerd takes the platform from the config this process writes
+// unchanged. An empty variant is left out of the platform string.
+func unpackPlatformFromImage(img v1.Image) (string, error) {
+	cfg, err := img.ConfigFile()
+	if err != nil {
+		return "", err
+	}
+	if cfg == nil || cfg.OS == "" || cfg.Architecture == "" {
+		return "", errors.New("image config does not declare os and architecture")
+	}
+
+	parts := []string{cfg.OS, cfg.Architecture}
+	if cfg.Variant != "" {
+		parts = append(parts, cfg.Variant)
+	}
+	for _, part := range parts {
+		if !platformComponentPattern.MatchString(part) {
+			return "", fmt.Errorf("invalid platform component %q in image config", part)
+		}
+	}
+	return strings.Join(parts, "/"), nil
 }

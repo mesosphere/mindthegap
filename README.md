@@ -133,12 +133,22 @@ registry will fail.
 
 ```shell
 mindthegap import image-bundle --image-bundle <path/to/images.tar> \
-  [--containerd-namespace <containerd.namespace]
+  [--containerd-namespace <containerd.namespace] \
+  [--unpack]
 ```
 
 Import the images from the image bundle into containerd in the specified namespace. If
 `--containerd-namespace` is not specified, images will be imported into `k8s.io` namespace. This
 command requires `ctr` to be in the `PATH`.
+
+`--unpack` unpacks imported images into containerd's default snapshotter after import. containerd 2.x's
+`ctr images check -q` lists only unpacked images, so it needs `--unpack` before it reports images imported
+by mindthegap. Images are unpacked into containerd's default snapshotter, which mindthegap does not let
+you choose. `--unpack` is supported on containerd 2.x only, and only for images whose config declares an
+OS and architecture, and whose full platform including variant matches containerd's default platform. Any
+other image can make the import fail part way through the bundle, with the images before it already
+imported, where the same bundle imports in full without the flag. Leaving the flag out keeps the previous
+behaviour.
 
 ## How does it work?
 

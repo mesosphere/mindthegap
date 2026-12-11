@@ -14,7 +14,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
-	"log"
 	"math/big"
 	"net"
 	"os"
@@ -24,7 +23,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-logr/logr/funcr"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
@@ -355,17 +353,16 @@ func StartLocalRegistry(t ginkgo.GinkgoTInterface) string {
 	})
 	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred())
 
+	// Bind before Serve. A client that runs as soon as the goroutine starts can
+	// see connection refused if Listen has not returned yet.
+	ln, err := reg.Listen()
+	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred())
+
 	done := make(chan struct{})
 	go func() {
 		defer ginkgo.GinkgoRecover()
 
-		gomega.Expect(
-			reg.ListenAndServe(
-				funcr.New(func(prefix, args string) {
-					log.Println(prefix, args)
-				}, funcr.Options{}),
-			),
-		).To(gomega.Succeed())
+		gomega.Expect(reg.Serve(ln)).To(gomega.Succeed())
 
 		close(done)
 	}()
