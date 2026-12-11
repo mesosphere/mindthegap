@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -88,6 +89,20 @@ var _ = Describe("Import Bundle", Label("import"), Serial, func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(exitCode).To(Equal(0))
 		Expect(versionOut.String() + versionErr.String()).To(MatchRegexp(`\bv2\.`))
+
+		// containerd --version does not mean the daemon is accepting RPCs.
+		// ctr version exits 0 only after the server answers.
+		Eventually(func() error {
+			var stdout, stderr bytes.Buffer
+			code, execErr := c.Exec(ctx, &stdout, &stderr, "ctr", "version")
+			if execErr != nil {
+				return execErr
+			}
+			if code != 0 {
+				return fmt.Errorf("ctr version exited %d: %s%s", code, stdout.String(), stderr.String())
+			}
+			return nil
+		}).WithTimeout(60 * time.Second).WithPolling(time.Second).Should(Succeed())
 
 		return c
 	}
@@ -330,7 +345,10 @@ var _ = Describe("Import Bundle", Label("import"), Serial, func() {
 			}
 			fakeDir = GinkgoT().TempDir()
 			script := `#!/bin/sh
-printf '%s\n' "$*" >> "$CTR_LOG"
+# One invocation per line, arguments separated by NUL, so a space inside an
+# argument cannot be mistaken for another flag.
+printf '%s\0' "$@" >> "$CTR_LOG"
+printf '\n' >> "$CTR_LOG"
 echo boom
 exit "$CTR_EXIT"
 `
@@ -338,7 +356,7 @@ exit "$CTR_EXIT"
 			Expect(os.WriteFile(filepath.Join(fakeDir, "ctr"), []byte(script), 0o755)).To(Succeed())
 		})
 
-		runWithFakeCtr := func(bundle string, args []string, ctrExit int) (int, string, []string) {
+		runWithFakeCtr := func(bundle string, args []string, ctrExit int) (int, string, [][]string) {
 			bin, found := artifacts.SelectBinary("mindthegap", runtime.GOOS, runtime.GOARCH)
 			Expect(found).To(BeTrue())
 
@@ -365,20 +383,20 @@ exit "$CTR_EXIT"
 				return exitCode, output, nil
 			}
 			Expect(readErr).NotTo(HaveOccurred())
-			text := strings.TrimSuffix(string(logged), "\n")
-			if text == "" {
-				return exitCode, output, nil
-			}
-			return exitCode, output, strings.Split(text, "\n")
+			return exitCode, output, parseCtrLog(logged)
 		}
 
 		hostPlatform := runtime.GOOS + "/" + runtime.GOARCH
-		unpackPrefix := "-n k8s.io images import --platform=" + hostPlatform + " --digests "
-		defaultPrefix := "-n k8s.io images import --no-unpack --all-platforms --digests "
+		unpackArgs := []string{
+			"-n", "k8s.io", "images", "import", "--platform=" + hostPlatform, "--digests",
+		}
+		defaultArgs := []string{
+			"-n", "k8s.io", "images", "import", "--no-unpack", "--all-platforms", "--digests",
+		}
 
 		DescribeTable(
 			"fake ctr",
-			func(args []string, ctrExit, wantExit, wantCalls int, wantArgsPrefix string, wantLines [][]string) {
+			func(args []string, ctrExit, wantExit, wantCalls int, wantArgs []string, wantLines [][]string) {
 				tmpDir := GinkgoT().TempDir()
 				platform := &v1.Platform{OS: runtime.GOOS, Architecture: runtime.GOARCH}
 				seedBundle(tmpDir, map[string]string{
@@ -391,8 +409,7 @@ exit "$CTR_EXIT"
 				Expect(exitCode).To(Equal(wantExit), output)
 				Expect(calls).To(HaveLen(wantCalls), "calls: %v\n%s", calls, output)
 				for _, call := range calls {
-					Expect(call).To(HavePrefix(wantArgsPrefix))
-					Expect(call).To(HaveSuffix("docker-archive.tar"))
+					expectCtrInvocation(call, wantArgs)
 				}
 				for _, group := range wantLines {
 					found := false
@@ -416,21 +433,21 @@ exit "$CTR_EXIT"
 				"--unpack=false keeps today's command line",
 				[]string{"--unpack=false"},
 				0, 0, 2,
-				defaultPrefix,
+				defaultArgs,
 				[][]string(nil),
 			),
 			Entry(
 				"--unpack passes the image platform",
 				[]string{"--unpack"},
 				0, 0, 2,
-				unpackPrefix,
+				unpackArgs,
 				[][]string(nil),
 			),
 			Entry(
 				"--unpack fails fast",
 				[]string{"--unpack"},
 				1, 1, 1,
-				unpackPrefix,
+				unpackArgs,
 				[][]string{
 					{"WRN", "boom"},
 					{"✗", "Importing 127.0.0.1:"},
@@ -448,9 +465,11 @@ exit "$CTR_EXIT"
 			)
 			Expect(exitCode).To(Equal(0), output)
 			Expect(calls).To(HaveLen(1), output)
-			Expect(calls[0]).To(HavePrefix(
-				"-n k8s.io images import --platform=" + hostPlatform + "/v9 --digests ",
-			))
+			expectCtrInvocation(calls[0], []string{
+				"-n", "k8s.io", "images", "import",
+				"--platform=" + hostPlatform + "/v9",
+				"--digests",
+			})
 		})
 
 		It("--unpack rejects a config without architecture", func() {
@@ -465,8 +484,7 @@ exit "$CTR_EXIT"
 			exitCode, output, calls := runWithFakeCtr(bundleWithEmptyArchitecture(), nil, 0)
 			Expect(exitCode).To(Equal(0), output)
 			Expect(calls).To(HaveLen(1), output)
-			Expect(calls[0]).To(HavePrefix(defaultPrefix))
-			Expect(calls[0]).To(HaveSuffix("docker-archive.tar"))
+			expectCtrInvocation(calls[0], defaultArgs)
 		})
 	})
 
@@ -515,6 +533,34 @@ exit "$CTR_EXIT"
 		).To(MatchError(ContainSubstring("compressed tar archives (.tar.gz) are not supported")))
 	})
 })
+
+// parseCtrLog reads the fake ctr log: one invocation per line, NUL-separated args.
+func parseCtrLog(logged []byte) [][]string {
+	text := strings.TrimSuffix(string(logged), "\n")
+	if text == "" {
+		return nil
+	}
+	lines := strings.Split(text, "\n")
+	calls := make([][]string, 0, len(lines))
+	for _, line := range lines {
+		parts := strings.Split(line, "\x00")
+		if len(parts) > 0 && parts[len(parts)-1] == "" {
+			parts = parts[:len(parts)-1]
+		}
+		calls = append(calls, parts)
+	}
+	return calls
+}
+
+// expectCtrInvocation compares a ctr argv to wantFixed plus the archive path.
+// Only the archive path's directory may vary; the file name is docker-archive.tar.
+func expectCtrInvocation(got, wantFixed []string) {
+	Expect(got).To(HaveLen(len(wantFixed)+1), "got %v", got)
+	Expect(got[:len(wantFixed)]).To(Equal(wantFixed))
+	archivePath := got[len(got)-1]
+	Expect(filepath.IsAbs(archivePath)).To(BeTrue(), archivePath)
+	Expect(filepath.Base(archivePath)).To(Equal("docker-archive.tar"))
+}
 
 // execInNode runs a command in the kind-node container.
 // ctr prints its table on stdout; stderr is returned separately so a warning

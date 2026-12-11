@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/http"
 	"strings"
 	"text/template"
@@ -211,12 +212,14 @@ func (r Registry) Shutdown(ctx context.Context) error {
 	return r.delegate.Shutdown(ctx)
 }
 
-func (r Registry) ListenAndServe(log logr.Logger) error {
-	var err error
+// Listen binds the registry address and returns before any request is served.
+// Callers that serve in another goroutine must Listen first, so a client cannot
+// observe connection refused between the goroutine starting and the bind.
+func (r Registry) Listen() (net.Listener, error) {
 	if r.config.HTTP.TLS.Certificate != "" && r.config.HTTP.TLS.Key != "" {
 		watcher, cwErr := certwatcher.New(r.config.HTTP.TLS.Certificate, r.config.HTTP.TLS.Key)
 		if cwErr != nil {
-			return fmt.Errorf("failed to read TLS certificate or key: %w", cwErr)
+			return nil, fmt.Errorf("failed to read TLS certificate or key: %w", cwErr)
 		}
 		r.delegate.TLSConfig = &tls.Config{
 			GetCertificate: watcher.GetCertificate,
@@ -227,17 +230,32 @@ func (r Registry) ListenAndServe(log logr.Logger) error {
 				panic(fmt.Sprintf("certwatcher Start failed: %v", startErr))
 			}
 		}()
-
-		// Certificate and key are not passed to ListenAndServeTLS, because they
-		// are read from r.delegate.TLSConfig.GetCertificate().
-		err = r.delegate.ListenAndServeTLS("", "")
-	} else {
-		err = r.delegate.ListenAndServe()
 	}
 
+	return net.Listen("tcp", r.delegate.Addr)
+}
+
+// Serve accepts connections on ln until Shutdown. A non-nil TLSConfig, set by
+// Listen when the registry has a certificate, selects TLS.
+func (r Registry) Serve(ln net.Listener) error {
+	var err error
+	if r.delegate.TLSConfig != nil {
+		// Certificate and key are not passed to ServeTLS, because they are read
+		// from r.delegate.TLSConfig.GetCertificate().
+		err = r.delegate.ServeTLS(ln, "", "")
+	} else {
+		err = r.delegate.Serve(ln)
+	}
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
-
 	return nil
+}
+
+func (r Registry) ListenAndServe(log logr.Logger) error {
+	ln, err := r.Listen()
+	if err != nil {
+		return err
+	}
+	return r.Serve(ln)
 }

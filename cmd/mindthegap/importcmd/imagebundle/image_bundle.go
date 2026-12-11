@@ -96,8 +96,13 @@ func NewCommand(out output.Output) *cobra.Command {
 				out.EndOperationWithStatus(output.Failure())
 				return fmt.Errorf("failed to create local Docker registry: %w", err)
 			}
+			ln, err := reg.Listen()
+			if err != nil {
+				out.EndOperationWithStatus(output.Failure())
+				return fmt.Errorf("failed to start local Docker registry: %w", err)
+			}
 			go func() {
-				if err := reg.ListenAndServe(output.NewOutputLogr(out)); err != nil {
+				if err := reg.Serve(ln); err != nil {
 					out.Error(err, "error serving Docker registry")
 					os.Exit(2)
 				}
