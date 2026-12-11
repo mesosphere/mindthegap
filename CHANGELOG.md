@@ -274,6 +274,19 @@
 
 **Full Changelog**: https://github.com/mesosphere/mindthegap/compare/v1.6.1...v1.7.0
 
+## 1.26.5 (2026-12-11)
+
+<!-- Release notes generated using configuration in .github/release.yaml at main -->
+
+## What's Changed
+### Other Changes
+* test: seed local multi-arch registry for busybox bundle e2e specs by @jimmidyson in https://github.com/mesosphere/mindthegap/pull/1124
+* NCN-120593: fix reachable Go vulnerabilities (Go 1.27.5) by @jimmidyson in https://github.com/mesosphere/mindthegap/pull/1128
+* NCN-120441: import image-bundle: add opt-in `--unpack` flag so imported images are unpacked in containerd by @jimmidyson in https://github.com/mesosphere/mindthegap/pull/1127
+
+
+**Full Changelog**: https://github.com/mesosphere/mindthegap/compare/v1.26.4...v1.26.5
+
 ## 1.26.4 (2026-12-08)
 
 <!-- Release notes generated using configuration in .github/release.yaml at main -->
