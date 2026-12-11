@@ -6,7 +6,9 @@ package containerd
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"strings"
 )
 
 type CtrOption func() string
@@ -37,10 +39,29 @@ func ImportImageArchive(
 
 	//nolint:gosec // Args are fine.
 	cmd := exec.CommandContext(ctx, ctrCommand, args...)
+	if unpackPlatform != "" {
+		// ctr treats CONTAINERD_SNAPSHOTTER as the unpack snapshotter. Leaving it
+		// set makes --unpack target that snapshotter instead of containerd's
+		// server default. The no-unpack path does not consult it.
+		cmd.Env = withoutEnv(os.Environ(), "CONTAINERD_SNAPSHOTTER")
+	}
 	cmdOutput, err := cmd.CombinedOutput()
 	if err != nil {
 		return cmdOutput, fmt.Errorf("failed to import image(s) from image archive: %w", err)
 	}
 
 	return cmdOutput, nil
+}
+
+// withoutEnv returns env with every key=value entry for key removed.
+// The result is never nil, so exec.Cmd.Env does not fall back to the process environment.
+func withoutEnv(env []string, key string) []string {
+	prefix := key + "="
+	kept := make([]string, 0, len(env))
+	for _, entry := range env {
+		if !strings.HasPrefix(entry, prefix) {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
 }

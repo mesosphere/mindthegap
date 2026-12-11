@@ -91,10 +91,14 @@ var _ = Describe("Import Bundle", Label("import"), Serial, func() {
 		Expect(versionOut.String() + versionErr.String()).To(MatchRegexp(`\bv2\.`))
 
 		// containerd --version does not mean the daemon is accepting RPCs.
-		// ctr version exits 0 only after the server answers.
+		// ctr version exits 0 only after the server answers. The deadline is
+		// passed into Exec so a hung ctr is cancelled instead of waiting forever.
+		readyTimeout := 60 * time.Second
+		probeCtx, probeCancel := context.WithTimeout(ctx, readyTimeout)
+		defer probeCancel()
 		Eventually(func() error {
 			var stdout, stderr bytes.Buffer
-			code, execErr := c.Exec(ctx, &stdout, &stderr, "ctr", "version")
+			code, execErr := c.Exec(probeCtx, &stdout, &stderr, "ctr", "version")
 			if execErr != nil {
 				return execErr
 			}
@@ -102,7 +106,7 @@ var _ = Describe("Import Bundle", Label("import"), Serial, func() {
 				return fmt.Errorf("ctr version exited %d: %s%s", code, stdout.String(), stderr.String())
 			}
 			return nil
-		}).WithTimeout(60 * time.Second).WithPolling(time.Second).Should(Succeed())
+		}).WithTimeout(readyTimeout).WithPolling(time.Second).Should(Succeed())
 
 		return c
 	}

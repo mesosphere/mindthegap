@@ -75,6 +75,41 @@ func TestImportImageArchive(t *testing.T) {
 	}
 }
 
+const ctrSnapshotterScript = `#!/bin/sh
+if [ -n "${CONTAINERD_SNAPSHOTTER+x}" ]; then
+  printf 'snap:%s\n' "$CONTAINERD_SNAPSHOTTER"
+else
+  printf 'snap:unset\n'
+fi
+printf 'path:%s\n' "$PATH"
+`
+
+func TestImportImageArchiveSnapshotterEnv(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("ctr argument capture uses a shell script")
+	}
+
+	dir := t.TempDir()
+	//nolint:gosec // fake ctr must be executable
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "ctr"), []byte(ctrSnapshotterScript), 0o755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("CONTAINERD_SNAPSHOTTER", "stargz")
+
+	t.Run("unpack drops it", func(t *testing.T) {
+		out, err := ImportImageArchive(context.Background(), "/tmp/archive.tar", "k8s.io", "linux/amd64")
+		require.NoError(t, err)
+		require.Contains(t, string(out), "snap:unset")
+		require.Contains(t, string(out), "path:"+dir)
+	})
+
+	t.Run("no unpack keeps it", func(t *testing.T) {
+		out, err := ImportImageArchive(context.Background(), "/tmp/archive.tar", "k8s.io", "")
+		require.NoError(t, err)
+		require.Contains(t, string(out), "snap:stargz")
+		require.Contains(t, string(out), "path:"+dir)
+	})
+}
+
 func TestImportImageArchiveCtrError(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("ctr argument capture uses a shell script")

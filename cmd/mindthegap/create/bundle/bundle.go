@@ -212,13 +212,8 @@ func NewCommand( //nolint:gocyclo // TODO: Refactor this command to make it more
 				out.EndOperationWithStatus(output.Failure())
 				return fmt.Errorf("failed to create local Docker registry: %w", err)
 			}
-			ln, err := reg.Listen()
-			if err != nil {
-				out.EndOperationWithStatus(output.Failure())
-				return fmt.Errorf("failed to start local Docker registry: %w", err)
-			}
 			go func() {
-				if err := reg.Serve(ln); err != nil {
+				if err := reg.ListenAndServe(output.NewOutputLogr(out)); err != nil {
 					out.Error(err, "error serving Docker registry")
 					os.Exit(2)
 				}
